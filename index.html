@@ -1,0 +1,370 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <title>Singen & Visualisieren - Kids Edition</title>
+    <style>
+        body {
+            font-family: 'Segoe UI', sans-serif;
+            text-align: center;
+            background-color: #1a1a1a;
+            color: white;
+            margin: 0;
+            padding: 20px;
+        }
+        .container { max-width: 900px; margin: auto; }
+        
+        /* Frosch Styling (Jetzt doppelt so groß!) */
+        #frog-container {
+            display: flex;
+            justify-content: center;
+            align-items: flex-end;
+            height: 200px;
+            margin-bottom: 20px;
+        }
+        #frog {
+            width: 200px; height: 160px; 
+            background: #4CAF50; 
+            border-radius: 50% 50% 40% 40%;
+            position: relative; 
+            border: 6px solid #2E7D32;
+            box-shadow: 0 20px 30px rgba(0,0,0,0.5);
+            transition: transform 0.1s;
+        }
+        .eye {
+            width: 50px; height: 50px; background: white; border-radius: 50%;
+            position: absolute; top: -20px; border: 6px solid #2E7D32;
+            display: flex; justify-content: center; align-items: center;
+        }
+        .eye.left { left: 30px; }
+        .eye.right { right: 30px; }
+        .pupil { width: 20px; height: 20px; background: black; border-radius: 50%; }
+        #frog-mouth {
+            width: 80px; height: 10px; background: #000; border-radius: 0 0 40px 40px;
+            position: absolute; bottom: 30px; left: 50%; transform: translateX(-50%);
+            transition: height 0.05s, border-radius 0.05s;
+        }
+
+        #note-display { font-size: 40px; font-weight: bold; color: #4CAF50; margin: 10px; height: 50px; }
+        
+        /* Klavier Styling (3 Oktaven) */
+        #piano-wrapper {
+            position: relative;
+            width: 100%;
+        }
+        #piano { 
+            display: flex; 
+            width: 100%; 
+            height: 120px; 
+            margin-bottom: 5px;
+        }
+        .key {
+            border: 1px solid #333;
+            box-sizing: border-box;
+            transition: background-color 0.1s;
+        }
+        .white { 
+            flex: 1; 
+            background: white; 
+            position: relative; 
+            border-radius: 0 0 5px 5px;
+            z-index: 1; 
+        }
+        .black { 
+            position: absolute; 
+            top: 0; right: 0; 
+            transform: translateX(50%);
+            width: 60%; 
+            height: 60%; 
+            background: #111; 
+            z-index: 2; 
+            border-radius: 0 0 4px 4px;
+        }
+        
+        /* Aktuelle Töne (Grün) */
+        .active.white { background-color: #4CAF50 !important; }
+        .active.black { background-color: #81C784 !important; }
+        
+        /* Ziel-Töne fürs Spiel (Gelb) */
+        .target.white { background-color: #FFEB3B !important; }
+        .target.black { background-color: #FBC02D !important; }
+
+        /* Equalizer Styling */
+        canvas {
+            width: 100%;
+            height: 100px;
+            background: #000;
+            border-radius: 8px;
+            border: 1px solid #333;
+        }
+        
+        /* Spiel Styling unterm EQ */
+        #game-panel {
+            margin: 20px 0;
+            padding: 20px;
+            background: #2a2a2a;
+            border-radius: 10px;
+            border: 2px dashed #61dafb;
+        }
+        #game-status {
+            font-size: 24px; font-weight: bold; margin-bottom: 15px; color: #FFEB3B;
+        }
+        
+        button {
+            padding: 12px 25px; font-size: 18px; cursor: pointer;
+            background: #61dafb; border: none; border-radius: 8px;
+            font-weight: bold; color: #1a1a1a; margin: 5px;
+            transition: transform 0.1s, background 0.2s;
+        }
+        button:hover { background: #4fa8c7; transform: scale(1.05); }
+        button:disabled { background: #555; color: #888; cursor: not-allowed; transform: none; }
+        
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>🎶 Sing mit dem Frosch! 🐸</h1>
+    
+    <div id="frog-container">
+        <div id="frog">
+            <div class="eye left"><div class="pupil"></div></div>
+            <div class="eye right"><div class="pupil"></div></div>
+            <div id="frog-mouth"></div>
+        </div>
+    </div>
+
+    <button id="startBtn">🎤 Mikrofon freigeben</button>
+    
+    <div id="note-display">-</div>
+    
+    <div id="piano-wrapper">
+        <div id="piano"></div>
+        <canvas id="equalizer"></canvas>
+        <p id="freq-val">0 Hz</p>
+    </div>
+
+    <div id="game-panel" class="hidden">
+        <div id="game-status">Bereit zu singen?</div>
+        <button id="singBtn">Let's sing! (Spiel starten)</button>
+    </div>
+    
+</div>
+
+<script>
+    let audioCtx, analyser, dataArray, canvas, canvasCtx;
+    const noteStrings = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"];
+    
+    // Klaviatur Konfiguration (3 Oktaven: C3 bis B5)
+    const START_NOTE = 48; // C3
+    const END_NOTE = 83;   // B5
+    const isBlackPattern = [false, true, false, true, false, false, true, false, true, false, true, false];
+
+    // Spiel Variablen
+    let gameActive = false;
+    let targetNoteNum = null;
+    let notesHit = 0;
+    let maxNotes = 5;
+    let holdTimer = 0;
+    
+    // Klaviatur generieren
+    function generatePiano() {
+        const piano = document.getElementById("piano");
+        piano.innerHTML = '';
+        
+        for (let i = START_NOTE; i <= END_NOTE; i++) {
+            let noteInOctave = i % 12;
+            
+            if (!isBlackPattern[noteInOctave]) {
+                // Weiße Taste
+                let wKey = document.createElement('div');
+                wKey.className = 'key white';
+                wKey.id = 'key-' + i;
+                
+                // Hat diese weiße Taste eine schwarze Taste rechts daneben?
+                if (i + 1 <= END_NOTE && isBlackPattern[(i + 1) % 12]) {
+                    let bKey = document.createElement('div');
+                    bKey.className = 'key black';
+                    bKey.id = 'key-' + (i + 1);
+                    wKey.appendChild(bKey);
+                }
+                piano.appendChild(wKey);
+            }
+        }
+    }
+
+    generatePiano();
+
+    document.getElementById("startBtn").onclick = async function() {
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+            
+            this.classList.add("hidden");
+            document.getElementById("game-panel").classList.remove("hidden");
+            
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            analyser = audioCtx.createAnalyser();
+            analyser.fftSize = 2048;
+            audioCtx.createMediaStreamSource(stream).connect(analyser);
+
+            canvas = document.getElementById("equalizer");
+            canvasCtx = canvas.getContext("2d");
+            
+            // Canvas interne Auflösung an CSS Größe anpassen
+            canvas.width = canvas.clientWidth;
+            canvas.height = canvas.clientHeight;
+            
+            dataArray = new Uint8Array(analyser.frequencyBinCount);
+
+            draw();
+        } catch (err) {
+            alert("Mikrofon konnte nicht gestartet werden. Bitte erlaube den Zugriff.");
+        }
+    };
+
+    // Spiel Logik
+    document.getElementById("singBtn").onclick = function() {
+        gameActive = true;
+        notesHit = 0;
+        holdTimer = 0;
+        this.disabled = true;
+        nextTargetNote();
+    };
+
+    function getNoteName(noteNumber) {
+        const octave = Math.floor(noteNumber / 12) - 1;
+        const noteName = noteStrings[noteNumber % 12];
+        return `${noteName}${octave}`;
+    }
+
+    function nextTargetNote() {
+        // Alte Ziel-Note entfernen
+        document.querySelectorAll('.target').forEach(k => k.classList.remove('target'));
+        
+        // Leichte Töne für Kinder: Zwischen C4 (60) und A4 (69)
+        targetNoteNum = Math.floor(Math.random() * 10) + 60; 
+        
+        // Neue Ziel-Note markieren
+        const targetKeyEl = document.getElementById(`key-${targetNoteNum}`);
+        if (targetKeyEl) targetKeyEl.classList.add('target');
+
+        document.getElementById("game-status").innerText = `🎵 Singe den Ton: ${getNoteName(targetNoteNum)}!`;
+        document.getElementById("game-status").style.color = "#FFEB3B";
+    }
+
+    function endGame() {
+        gameActive = false;
+        targetNoteNum = null;
+        
+        // Alle Ziel-Noten Markierungen entfernen
+        document.querySelectorAll('.target').forEach(k => k.classList.remove('target'));
+
+        document.getElementById("game-status").innerText = `🎉 Super gemacht! Du hast ${notesHit} Töne getroffen!`;
+        document.getElementById("game-status").style.color = "#4CAF50";
+        document.getElementById("singBtn").disabled = false;
+        document.getElementById("singBtn").innerText = "Nochmal spielen!";
+    }
+
+    function draw() {
+        requestAnimationFrame(draw);
+        
+        // --- 1. Equalizer zeichnen ---
+        analyser.getByteFrequencyData(dataArray);
+        canvasCtx.fillStyle = "#111";
+        canvasCtx.fillRect(0, 0, canvas.width, canvas.height);
+        
+        let barWidth = (canvas.width / dataArray.length) * 2.5;
+        let x = 0;
+        for(let i = 0; i < dataArray.length; i++) {
+            let barHeight = dataArray[i] / 2.5;
+            canvasCtx.fillStyle = `rgb(97, 218, 251)`;
+            canvasCtx.fillRect(x, canvas.height - barHeight, barWidth, barHeight);
+            x += barWidth + 1;
+        }
+
+        // --- 2. Tonhöhe & Lautstärke analysieren ---
+        const buffer = new Float32Array(analyser.fftSize);
+        analyser.getFloatTimeDomainData(buffer);
+        
+        // Lautstärke (RMS) berechnen
+        let rms = 0;
+        for (let i = 0; i < buffer.length; i++) rms += buffer[i] * buffer[i];
+        rms = Math.sqrt(rms / buffer.length);
+        
+        // Frosch animieren (Werte für doppelte Froschgröße angepasst)
+        const mouth = document.getElementById("frog-mouth");
+        const frog = document.getElementById("frog");
+        if (rms > 0.01) {
+            let openAmount = Math.min(80, Math.max(10, rms * 600));
+            mouth.style.height = openAmount + "px";
+            mouth.style.borderRadius = "40px";
+            frog.style.transform = `scale(${1 + rms*2})`; // Frosch wippt mit
+        } else {
+            mouth.style.height = "10px";
+            mouth.style.borderRadius = "0 0 40px 40px";
+            frog.style.transform = "scale(1)";
+        }
+
+        const freq = autoCorrelate(buffer, audioCtx.sampleRate);
+
+        // Nur die "active" Tasten zurücksetzen, nicht die ".target" Tasten!
+        document.querySelectorAll('.active').forEach(k => k.classList.remove('active'));
+
+        if (freq !== -1 && rms > 0.01) {
+            const noteNum = Math.round(12 * (Math.log(freq / 440) / Math.log(2))) + 69;
+            
+            document.getElementById("note-display").innerText = getNoteName(noteNum);
+            document.getElementById("freq-val").innerText = Math.round(freq) + " Hz";
+            
+            // Taste aufleuchten lassen (grün)
+            if (noteNum >= START_NOTE && noteNum <= END_NOTE) {
+                const keyEl = document.getElementById(`key-${noteNum}`);
+                if (keyEl) keyEl.classList.add('active');
+            }
+
+            // --- Spiel Logik ---
+            if (gameActive && targetNoteNum !== null) {
+                if (noteNum === targetNoteNum) {
+                    holdTimer++;
+                    document.getElementById("game-status").style.color = "#4CAF50"; // Grün als Feedback
+                    if (holdTimer > 20) { // Ton für ca. 0.3 - 0.5 Sekunden gehalten
+                        notesHit++;
+                        holdTimer = 0;
+                        if (notesHit >= maxNotes) {
+                            endGame();
+                        } else {
+                            nextTargetNote();
+                        }
+                    }
+                } else {
+                    holdTimer = 0; // Timer Reset, wenn Ton abweicht
+                    document.getElementById("game-status").style.color = "#FFEB3B";
+                }
+            }
+        } else {
+            document.getElementById("note-display").innerText = "-";
+            document.getElementById("freq-val").innerText = "0 Hz";
+            holdTimer = 0;
+        }
+    }
+
+    function autoCorrelate(buf, sampleRate) {
+        let SIZE = buf.length, rms = 0;
+        for (let i = 0; i < SIZE; i++) rms += buf[i] * buf[i];
+        if (Math.sqrt(rms / SIZE) < 0.01) return -1;
+
+        let c = new Array(SIZE).fill(0);
+        for (let i = 0; i < SIZE; i++) {
+            for (let j = 0; j < SIZE - i; j++) c[i] = c[i] + buf[j] * buf[j + i];
+        }
+        let d = 0; while (c[d] > c[d + 1]) d++;
+        let maxval = -1, maxpos = -1;
+        for (let i = d; i < SIZE; i++) {
+            if (c[i] > maxval) { maxval = c[i]; maxpos = i; }
+        }
+        return sampleRate / maxpos;
+    }
+</script>
+</body>
+</html>
